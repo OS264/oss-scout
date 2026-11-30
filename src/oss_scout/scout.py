@@ -17,6 +17,7 @@ DEFAULT_LABELS = "good first issue,help wanted"
 DEFAULT_DAYS = 14
 DEFAULT_MAX_COMMENTS = 3
 DEFAULT_LIMIT = 15
+DEFAULT_MAX_PER_REPO = 2
 DEFAULT_OUT = "opportunities.md"
 
 ISSUE = "Issue"
@@ -44,6 +45,7 @@ class ScanConfig:
     max_comments: int = DEFAULT_MAX_COMMENTS
     limit: int = DEFAULT_LIMIT
     include_prs: bool = False
+    max_per_repo: int = DEFAULT_MAX_PER_REPO  # 0 = no cap
     fetch_repo_stats: bool = True
     per_page: int = 50
 
@@ -231,6 +233,41 @@ def score_opportunity(opp: Opportunity, now: datetime, config: ScanConfig) -> fl
     )
 
 
+def diversify(ranked: list[Opportunity], limit: int, max_per_repo: int) -> list[Opportunity]:
+    """Take the best `limit` items, at most `max_per_repo` from any one repository."""
+    if max_per_repo <= 0:
+        return ranked[:limit]
+    picked: list[Opportunity] = []
+    per_repo: dict[str, int] = {}
+    for opp in ranked:
+        if per_repo.get(opp.repo, 0) >= max_per_repo:
+            continue
+        per_repo[opp.repo] = per_repo.get(opp.repo, 0) + 1
+        picked.append(opp)
+        if len(picked) >= limit:
+            break
+    return picked
+
+
+def select_top(ranked: list[Opportunity], config: ScanConfig) -> list[Opportunity]:
+    """Final pick: per-repo cap, and when PRs are included, a fair issue/PR split.
+
+    Fresh PRs with no reviews tend to outscore issues, so each kind is guaranteed
+    up to half the slots; slots one kind can't fill go to the other. Rank order
+    is preserved.
+    """
+    pool = diversify(ranked, len(ranked), config.max_per_repo)
+    if not config.include_prs:
+        return pool[: config.limit]
+    issues = [o for o in pool if o.kind == ISSUE]
+    prs = [o for o in pool if o.kind == PR]
+    half = (config.limit + 1) // 2
+    take_issues = min(len(issues), max(half, config.limit - len(prs)))
+    take_prs = min(len(prs), config.limit - take_issues)
+    chosen = {id(o) for o in issues[:take_issues] + prs[:take_prs]}
+    return [o for o in pool if id(o) in chosen]
+
+
 def rank(opportunities: list[Opportunity], now: datetime, config: ScanConfig) -> list[Opportunity]:
     for opp in opportunities:
         opp.score = score_opportunity(opp, now, config)
@@ -307,11 +344,11 @@ def scan(client: GitHubClient, config: ScanConfig, now: datetime | None = None) 
 
     if config.fetch_repo_stats and ranked:
         # Only look up repos that could make the cut, to save core API quota.
-        shortlist = ranked[: max(config.limit * 2, config.limit)]
+        shortlist = diversify(ranked, config.limit * 2, config.max_per_repo)
         _attach_stars(client, shortlist, warnings)
         ranked = rank(ranked, now, config)
 
-    top = ranked[: config.limit]
+    top = select_top(ranked, config)
     for opp in top:
         opp.reasons = explain(opp, now, config)
 
@@ -351,37 +388,46 @@ def _md_cell(text: str) -> str:
     return text.replace("|", "\\|")
 
 
-def _draft(opp: Opportunity) -> list[str]:
-    if opp.kind == PR:
+def draft_note(kind: str) -> str:
+    """A local-only draft starting point. Never posted by oss-scout."""
+    if kind == PR:
+        return (
+            "Thanks for this PR! I had a look at <area> and noticed <specific observation>.\n"
+            "Could you <concrete, kind suggestion>? Happy to help test <scenario>."
+        )
+    return (
+        "Hi! I'd like to help with this. My understanding is <restate the problem>.\n"
+        "I'm planning to <short approach>. Does that sound right before I start?"
+    )
+
+
+def review_checklist(kind: str) -> list[str]:
+    """Manual steps a human should take before acting on an item."""
+    if kind == PR:
         return [
-            "**Draft review note (local only; rewrite before posting anything):**",
-            "",
-            "> Thanks for this PR! I had a look at <area> and noticed <specific observation>.",
-            "> Could you <concrete, kind suggestion>? Happy to help test <scenario>.",
-            "",
-            "**Manual review checklist:**",
-            "",
-            "- [ ] Read CONTRIBUTING.md and the code of conduct",
-            "- [ ] Check whether maintainers welcome reviews from outside contributors",
-            "- [ ] Check out the branch locally and run the tests",
-            "- [ ] Read the full diff and the linked issue, not just the description",
-            "- [ ] Check CI status and existing discussion first",
-            "- [ ] Rewrite the note above in your own words and post it yourself, or not at all",
+            "Read CONTRIBUTING.md and the code of conduct",
+            "Check whether maintainers welcome reviews from outside contributors",
+            "Check out the branch locally and run the tests",
+            "Read the full diff and the linked issue, not just the description",
+            "Check CI status and existing discussion first",
+            "Rewrite the note above in your own words and post it yourself, or not at all",
         ]
     return [
-        "**Draft comment (local only; rewrite before posting anything):**",
-        "",
-        "> Hi! I'd like to help with this. My understanding is <restate the problem>.",
-        "> I'm planning to <short approach>. Does that sound right before I start?",
-        "",
-        "**Manual review checklist:**",
-        "",
-        "- [ ] Read CONTRIBUTING.md and the code of conduct",
-        "- [ ] Confirm nobody is assigned or already working on it",
-        "- [ ] Reproduce the problem or confirm the request locally",
-        "- [ ] Check for linked or duplicate PRs",
-        "- [ ] Rewrite the comment above in your own words and post it yourself, or not at all",
+        "Read CONTRIBUTING.md and the code of conduct",
+        "Confirm nobody is assigned or already working on it",
+        "Reproduce the problem or confirm the request locally",
+        "Check for linked or duplicate PRs",
+        "Rewrite the comment above in your own words and post it yourself, or not at all",
     ]
+
+
+def _draft(opp: Opportunity) -> list[str]:
+    heading = "Draft review note" if opp.kind == PR else "Draft comment"
+    lines = [f"**{heading} (local only; rewrite before posting anything):**", ""]
+    lines += [f"> {line}" for line in draft_note(opp.kind).splitlines()]
+    lines += ["", "**Manual review checklist:**", ""]
+    lines += [f"- [ ] {step}" for step in review_checklist(opp.kind)]
+    return lines
 
 
 def render_markdown(result: ScanResult, config: ScanConfig) -> str:
@@ -396,6 +442,7 @@ def render_markdown(result: ScanResult, config: ScanConfig) -> str:
         f"- Updated within: {config.days} days",
         f"- Max comments: {config.max_comments}",
         f"- Pull requests included: {'yes' if config.include_prs else 'no'}",
+        f"- Max per repository: {config.max_per_repo or 'no cap'}",
         f"- Results: {len(result.opportunities)} shown, {result.candidates_seen} search hits scanned",
         "",
     ]
@@ -463,6 +510,7 @@ def to_json_summary(result: ScanResult, config: ScanConfig, out_path: str, rate_
             "max_comments": config.max_comments,
             "limit": config.limit,
             "include_prs": config.include_prs,
+            "max_per_repo": config.max_per_repo,
         },
         "candidates_seen": result.candidates_seen,
         "count": len(result.opportunities),

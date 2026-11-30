@@ -27,3 +27,6 @@ oss-scout = "oss_scout.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.package-data]
+oss_scout = ["static/*.html"]
