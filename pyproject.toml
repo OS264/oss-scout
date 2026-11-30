@@ -1,0 +1,29 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "oss-scout"
+version = "0.1.0"
+description = "Read-only finder for open-source contribution opportunities on GitHub. Never posts anything."
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "MIT" }
+authors = [{ name = "OS264" }]
+dependencies = []
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "Topic :: Software Development",
+]
+
+[project.urls]
+Homepage = "https://github.com/OS264/oss-scout"
+
+[project.scripts]
+oss-scout = "oss_scout.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
