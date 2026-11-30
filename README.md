@@ -58,6 +58,39 @@ oss-scout scan --include-prs --out reports/today.md --json
 python -m oss_scout.cli                          # same as `oss-scout scan`
 ```
 
+### Web UI
+
+```bash
+oss-scout ui                       # opens http://127.0.0.1:8765 in your browser
+oss-scout ui --port 9000 --report-dir reports --no-browser
+```
+
+The UI does everything the CLI does, plus triage:
+
+- **Settings panel:** pick languages and labels as chips (add your own), and set the
+  time window, comment limit, result count, per-repo cap, PRs and star ranking.
+  Before you run, it shows how many API requests the scan will use against your
+  remaining quota. Settings are remembered in your browser.
+- **Live rate limits:** search and core quota meters in the header, refreshed with a
+  free `GET /rate_limit` call. A badge shows whether `GITHUB_TOKEN` is set.
+- **Results:** ranked cards showing the match score, why each item matched, labels,
+  comments, last update and stars. You can filter by type, status or text and sort
+  by match, recency, comments or stars.
+- **Triage:** mark items *Interested*, *Done* or *Skipped*.
+- **Draft & checklist:** an editable draft and a pre-engagement checklist for each
+  item, with copy and "open on GitHub" buttons. Drafts, checklist ticks and triage
+  are stored only in your browser's local storage.
+- **Report / JSON tabs:** view, copy or download the Markdown report and the JSON
+  summary. The report is also saved to `--report-dir` unless you switch that off.
+
+The UI is just as read-only as the CLI. It has no way to post anything; posting is
+always something you do yourself on github.com. The server listens on `127.0.0.1`
+only. It rejects requests from other websites (Host and Origin checks, JSON-only
+POSTs) and only writes plain `*.md` file names inside the report folder.
+`GITHUB_TOKEN` is read from the environment of the `oss-scout ui` process.
+
+### CLI options
+
 | Option | Default | Meaning |
 |---|---|---|
 | `--lang` | `python,rust,go,typescript` | Comma-separated repository languages. One search per language. |
@@ -65,6 +98,7 @@ python -m oss_scout.cli                          # same as `oss-scout scan`
 | `--days` | `14` | Only items updated in the last N days. |
 | `--max-comments` | `3` | Skip items with more comments than this. |
 | `--limit` | `15` | Maximum items in the report. |
+| `--max-per-repo` | `2` | At most N items from any one repository, so one busy repo can't fill the list. `0` means no cap. |
 | `--out` | `opportunities.md` | Report path. Parent folders are created. |
 | `--include-prs` | off | Also search open, non-draft PRs with no review yet (`is:pr is:open review:none`), for code review and PR help. |
 | `--no-repo-stats` | off | Skip the per-repository star lookups to save API quota. |
@@ -85,6 +119,8 @@ rate-limited) or GitHub could not be reached, `2` invalid arguments.
 3. Items are ranked by a score that combines freshness (45%), low competition by
    comment count (35%) and repository popularity by stars (20%). Stars come from
    `GET /repos/{owner}/{repo}`, looked up only for the shortlist.
+   The final list keeps at most `--max-per-repo` items per repository, and with
+   `--include-prs` each type gets up to half the slots so fresh PRs don't crowd out issues.
 4. The report lists each item's title, type (Issue or PR), repository, URL, comment
    count, last update, why it matched, and a draft note with a manual checklist.
 

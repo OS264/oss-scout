@@ -20,6 +20,7 @@ from .scout import (
     DEFAULT_LANGUAGES,
     DEFAULT_LIMIT,
     DEFAULT_MAX_COMMENTS,
+    DEFAULT_MAX_PER_REPO,
     DEFAULT_OUT,
     HUMAN_REVIEW_NOTICE,
     ScanConfig,
@@ -29,7 +30,7 @@ from .scout import (
     to_json_summary,
 )
 
-COMMANDS = {"scan"}
+COMMANDS = {"scan", "ui"}
 
 
 def _non_negative_int(value: str) -> int:
@@ -60,6 +61,8 @@ def _add_scan_arguments(parser: argparse.ArgumentParser) -> None:
                         help=f"skip items with more comments than this (default: {DEFAULT_MAX_COMMENTS})")
     parser.add_argument("--limit", type=_positive_int, default=DEFAULT_LIMIT,
                         help=f"maximum opportunities in the report (default: {DEFAULT_LIMIT})")
+    parser.add_argument("--max-per-repo", type=_non_negative_int, default=DEFAULT_MAX_PER_REPO,
+                        help=f"at most N items from one repository, 0 = no cap (default: {DEFAULT_MAX_PER_REPO})")
     parser.add_argument("--out", default=DEFAULT_OUT,
                         help=f"Markdown report path (default: {DEFAULT_OUT})")
     parser.add_argument("--include-prs", action="store_true",
@@ -77,7 +80,10 @@ def build_parser() -> argparse.ArgumentParser:
             "Find open-source contribution opportunities on GitHub. Read-only: it never "
             "posts, comments or pushes. All drafts need human review."
         ),
-        epilog="Run 'oss-scout scan --help' for scan options. Running with no command means 'scan'.",
+        epilog=(
+            "Run 'oss-scout scan --help' for scan options, or 'oss-scout ui' for the local web UI. "
+            "Running with no command means 'scan'."
+        ),
     )
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     sub = parser.add_subparsers(dest="command", metavar="COMMAND")
@@ -87,6 +93,24 @@ def build_parser() -> argparse.ArgumentParser:
         description="Search GitHub (GET only) and write a local Markdown report.",
     )
     _add_scan_arguments(scan_parser)
+
+    ui_parser = sub.add_parser(
+        "ui",
+        help="open the local web UI to run scans and review results",
+        description=(
+            "Start a local web UI (default http://127.0.0.1:8765). The UI runs read-only "
+            "scans and writes reports into --report-dir. It never posts to GitHub."
+        ),
+    )
+    ui_parser.add_argument("--host", default="127.0.0.1",
+                           help="address to listen on (default: 127.0.0.1, this machine only)")
+    ui_parser.add_argument("--port", type=_non_negative_int, default=8765,
+                           help="port to listen on (default: 8765; 0 picks a free port)")
+    ui_parser.add_argument("--report-dir", default=".",
+                           help="folder where the UI saves Markdown reports (default: current folder)")
+    ui_parser.add_argument("--no-browser", action="store_true",
+                           help="don't open a browser window automatically")
+    ui_parser.add_argument("--verbose", action="store_true", help="log every HTTP request")
     return parser
 
 
@@ -106,6 +130,7 @@ def config_from_args(args: argparse.Namespace) -> ScanConfig:
         max_comments=args.max_comments,
         limit=args.limit,
         include_prs=args.include_prs,
+        max_per_repo=args.max_per_repo,
         fetch_repo_stats=not args.no_repo_stats,
     )
 
@@ -149,6 +174,16 @@ def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
     if args.command == "scan":
         return run_scan(args)
+    if args.command == "ui":
+        from .web import serve
+
+        return serve(
+            host=args.host,
+            port=args.port,
+            report_dir=args.report_dir,
+            open_browser=not args.no_browser,
+            verbose=args.verbose,
+        )
     build_parser().print_help()
     return 2
 

@@ -279,6 +279,28 @@ class ScanTests(unittest.TestCase):
         self.assertTrue(any("good first issue" in r for r in result.opportunities[0].reasons))
         self.assertTrue(all(r.get_method() == "GET" for r in fake.requests))
 
+    def test_scan_caps_items_per_repository(self):
+        fake = FakeGitHub(issues=[make_item(n, repo="busy/repo") for n in range(1, 6)] + [make_item(9, repo="calm/repo", days_ago=10)])
+        with mock.patch("urllib.request.urlopen", side_effect=fake):
+            capped = scan(GitHubClient(token="x"), ScanConfig(languages=["python"], max_per_repo=2, fetch_repo_stats=False), now=NOW)
+            uncapped = scan(GitHubClient(token="x"), ScanConfig(languages=["python"], max_per_repo=0, fetch_repo_stats=False), now=NOW)
+        self.assertEqual([o.repo for o in capped.opportunities], ["busy/repo", "busy/repo", "calm/repo"])
+        self.assertEqual(len(uncapped.opportunities), 6)
+        self.assertEqual(cli.parse_args(["--max-per-repo", "0"]).max_per_repo, 0)
+        self.assertEqual(cli.parse_args([]).max_per_repo, 2)
+
+    def test_prs_do_not_crowd_out_issues(self):
+        prs = [make_item(100 + n, repo=f"pr/r{n}", pr=True, days_ago=0.01, labels=()) for n in range(6)]
+        issues = [make_item(n, repo=f"is/r{n}", days_ago=8) for n in range(6)]
+        fake = FakeGitHub(issues=issues, prs=prs)
+        config = ScanConfig(languages=["python"], include_prs=True, limit=4, fetch_repo_stats=False)
+        with mock.patch("urllib.request.urlopen", side_effect=fake):
+            result = scan(GitHubClient(token="x"), config, now=NOW)
+        kinds = [o.kind for o in result.opportunities]
+        self.assertEqual(kinds.count(ISSUE), 2)
+        self.assertEqual(kinds.count(PR), 2)
+        self.assertEqual(kinds[:2], [PR, PR])  # rank order kept
+
     def test_scan_includes_prs_when_requested(self):
         fake = FakeGitHub(issues=[make_item(1)], prs=[make_item(10, pr=True, labels=())])
         config = ScanConfig(languages=["go"], include_prs=True, fetch_repo_stats=False)

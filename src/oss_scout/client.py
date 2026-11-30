@@ -208,6 +208,23 @@ class GitHubClient:
         owner, _, repo = full_name.partition("/")
         return self.get(f"/repos/{urllib.parse.quote(owner)}/{urllib.parse.quote(repo)}")
 
+    def get_rate_limit(self) -> dict[str, RateLimit]:
+        """GET /rate_limit. This call does not count against the quota."""
+        data = self.get("/rate_limit")
+        resources = data.get("resources", {}) if isinstance(data, dict) else {}
+        limits = {}
+        for name in ("core", "search"):
+            info = resources.get(name)
+            if isinstance(info, dict):
+                limits[name] = RateLimit(
+                    limit=info.get("limit"),
+                    remaining=info.get("remaining"),
+                    reset=info.get("reset"),
+                    used=info.get("used"),
+                    resource=name,
+                )
+        return limits
+
     def _record(self, rate_limit: RateLimit) -> None:
         if rate_limit.known:
             self.rate_limits[rate_limit.resource or "core"] = rate_limit
